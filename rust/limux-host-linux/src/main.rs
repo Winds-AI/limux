@@ -26,7 +26,7 @@ fn append_env(key: &str, value: &str) {
 
 fn is_ghostty_resources_dir(path: &Path) -> bool {
     path.is_dir()
-        && ["themes", "terminfo", "shell-integration"]
+        && ["themes", "shell-integration"]
             .iter()
             .any(|entry| path.join(entry).is_dir())
 }
@@ -80,9 +80,11 @@ fn main() {
     append_env("GDK_DISABLE", "gles-api,vulkan");
     append_env("GDK_DEBUG", "gl-disable-gles,vulkan-disable");
 
-    // Embedded Ghostty needs a resources directory to resolve named themes,
-    // terminfo, and shell integration. Prefer Limux-bundled resources but
-    // fall back to common system Ghostty install locations.
+    // Embedded Ghostty needs a resources directory for themes and shell
+    // integration. Ghostty derives TERMINFO from a sibling share/terminfo
+    // directory, so the packaged layout must preserve that relationship.
+    // Prefer Limux-bundled resources but fall back to common system Ghostty
+    // install locations.
     set_ghostty_resources_env();
 
     // WebKitGTK's bubblewrap sandbox requires unprivileged user namespaces,
@@ -124,8 +126,11 @@ mod tests {
         let root = temp_path("resources");
         let exe_dir = root.join("bin");
         let resources_dir = root.join("share/limux/ghostty/themes");
+        let terminfo_entry = root.join("share/limux/terminfo/x/xterm-ghostty");
         fs::create_dir_all(&exe_dir).unwrap();
         fs::create_dir_all(&resources_dir).unwrap();
+        fs::create_dir_all(terminfo_entry.parent().unwrap()).unwrap();
+        fs::write(&terminfo_entry, b"").unwrap();
 
         let exe = exe_dir.join("limux");
         let resolved = resolve_ghostty_resources_dir(&exe).unwrap();
@@ -138,9 +143,12 @@ mod tests {
     fn resolves_dev_checkout_resources_from_target_binary() {
         let root = temp_path("dev-resources");
         let exe_dir = root.join("target/release");
-        let resources_dir = root.join("ghostty/zig-out/share/ghostty/terminfo");
+        let resources_dir = root.join("ghostty/zig-out/share/ghostty/shell-integration/bash");
+        let terminfo_entry = root.join("ghostty/zig-out/share/terminfo/x/xterm-ghostty");
         fs::create_dir_all(&exe_dir).unwrap();
         fs::create_dir_all(&resources_dir).unwrap();
+        fs::create_dir_all(terminfo_entry.parent().unwrap()).unwrap();
+        fs::write(&terminfo_entry, b"").unwrap();
 
         let exe = exe_dir.join("limux");
         let resolved = resolve_ghostty_resources_dir(&exe).unwrap();

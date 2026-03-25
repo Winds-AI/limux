@@ -13,6 +13,7 @@ PKG_BASE="limux-${VERSION}-linux-${ARCH}"
 STAGE="/tmp/limux-staging"
 GHOSTTY_SO="${ROOT_DIR}/ghostty/zig-out/lib/libghostty.so"
 GHOSTTY_SHARE_DIR=""
+GHOSTTY_TERMINFO_DIR=""
 ICONS_DIR="${ROOT_DIR}/rust/limux-host-linux/icons"
 APP_ICONS_DIR="${ROOT_DIR}/rust/limux-host-linux/icons/app"
 DESKTOP_FILE="${ROOT_DIR}/rust/limux-host-linux/dev.limux.linux.desktop"
@@ -48,6 +49,59 @@ resolve_ghostty_share_dir() {
     return 1
 }
 
+resolve_ghostty_terminfo_dir() {
+    local share_dir="$1"
+    local share_parent
+
+    share_parent="$(dirname "$share_dir")"
+    if [ -d "$share_parent/terminfo" ]; then
+        printf '%s\n' "$share_parent/terminfo"
+        return 0
+    fi
+
+    return 1
+}
+
+copy_ghostty_terminfo_entry() {
+    local source_root="$1"
+    local dest_root="$2"
+    local relative_path="$3"
+    local source_path="$source_root/$relative_path"
+    local dest_path="$dest_root/$relative_path"
+
+    if [ ! -e "$source_path" ]; then
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$dest_path")"
+    cp -a "$source_path" "$dest_path"
+}
+
+copy_ghostty_terminfo_bundle() {
+    local source_root="$1"
+    local dest_root="$2"
+    local has_compiled_entry=false
+
+    # Ghostty expects TERMINFO to point at a sibling terminfo tree next to the
+    # resources dir. When packaging from a system Ghostty install, that sibling
+    # can be the full host terminfo database, so only vendor Ghostty's own
+    # entries instead of copying the entire tree.
+    if [ -e "$source_root/x/xterm-ghostty" ] || [ -e "$source_root/78/xterm-ghostty" ]; then
+        has_compiled_entry=true
+    fi
+    if ! $has_compiled_entry; then
+        echo "ERROR: Ghostty terminfo entry not found under ${source_root}"
+        exit 1
+    fi
+
+    mkdir -p "$dest_root"
+    copy_ghostty_terminfo_entry "$source_root" "$dest_root" "x/xterm-ghostty"
+    copy_ghostty_terminfo_entry "$source_root" "$dest_root" "78/xterm-ghostty"
+    copy_ghostty_terminfo_entry "$source_root" "$dest_root" "g/ghostty"
+    copy_ghostty_terminfo_entry "$source_root" "$dest_root" "ghostty.terminfo"
+    copy_ghostty_terminfo_entry "$source_root" "$dest_root" "ghostty.termcap"
+}
+
 echo "=== Limux Packager ==="
 echo "Version: ${VERSION}"
 echo "Arch:    ${ARCH}"
@@ -65,6 +119,11 @@ if ! GHOSTTY_SHARE_DIR="$(resolve_ghostty_share_dir)"; then
     echo "  ${ROOT_DIR}/ghostty/zig-out/share/ghostty"
     echo "  /usr/local/share/ghostty"
     echo "  /usr/share/ghostty"
+    exit 1
+fi
+
+if ! GHOSTTY_TERMINFO_DIR="$(resolve_ghostty_terminfo_dir "$GHOSTTY_SHARE_DIR")"; then
+    echo "ERROR: Ghostty terminfo directory not found next to ${GHOSTTY_SHARE_DIR}"
     exit 1
 fi
 
@@ -91,7 +150,9 @@ populate_tree() {
     local prefix="${2:-/usr/local}"
     local bindir="$dest${prefix}/bin"
     local libdir="$dest${prefix}/lib/limux"
-    local ghostty_resdir="$dest${prefix}/share/limux"
+    local limux_sharedir="$dest${prefix}/share/limux"
+    local ghostty_resdir="$limux_sharedir/ghostty"
+    local ghostty_terminfo_dir="$limux_sharedir/terminfo"
     local appdir="$dest${prefix}/share/applications"
     local metadatadir="$dest${prefix}/share/metainfo"
     local icondir="$dest${prefix}/share/icons/hicolor"
@@ -108,7 +169,8 @@ populate_tree() {
     strip --strip-debug "$libdir/libghostty.so"
 
     # Ghostty resources required for named themes and shell integration
-    cp -r "$GHOSTTY_SHARE_DIR" "$ghostty_resdir/ghostty"
+    cp -r "$GHOSTTY_SHARE_DIR"/. "$ghostty_resdir"
+    copy_ghostty_terminfo_bundle "$GHOSTTY_TERMINFO_DIR" "$ghostty_terminfo_dir"
 
     # Desktop file
     cp "$DESKTOP_FILE" "$appdir/dev.limux.linux.desktop"
@@ -149,7 +211,9 @@ strip "$TARBALL_STAGE/limux"
 chmod 755 "$TARBALL_STAGE/limux"
 cp "$GHOSTTY_SO" "$TARBALL_STAGE/lib/libghostty.so"
 strip --strip-debug "$TARBALL_STAGE/lib/libghostty.so"
-cp -r "$GHOSTTY_SHARE_DIR" "$TARBALL_STAGE/share/limux/ghostty"
+mkdir -p "$TARBALL_STAGE/share/limux/ghostty"
+cp -r "$GHOSTTY_SHARE_DIR"/. "$TARBALL_STAGE/share/limux/ghostty"
+copy_ghostty_terminfo_bundle "$GHOSTTY_TERMINFO_DIR" "$TARBALL_STAGE/share/limux/terminfo"
 cp "$DESKTOP_FILE" "$TARBALL_STAGE/share/applications/dev.limux.linux.desktop"
 cp "$METADATA_FILE" "$TARBALL_STAGE/share/metainfo/dev.limux.linux.metainfo.xml"
 
@@ -348,7 +412,9 @@ cp "$GHOSTTY_SO" "$APPDIR/usr/lib/libghostty.so"
 strip --strip-debug "$APPDIR/usr/lib/libghostty.so"
 
 # Ghostty resources required for named themes and shell integration
-cp -r "$GHOSTTY_SHARE_DIR" "$APPDIR/usr/share/limux/ghostty"
+mkdir -p "$APPDIR/usr/share/limux/ghostty"
+cp -r "$GHOSTTY_SHARE_DIR"/. "$APPDIR/usr/share/limux/ghostty"
+copy_ghostty_terminfo_bundle "$GHOSTTY_TERMINFO_DIR" "$APPDIR/usr/share/limux/terminfo"
 
 # Desktop file (at AppDir root and in usr/share)
 cp "$DESKTOP_FILE" "$APPDIR/dev.limux.linux.desktop"
